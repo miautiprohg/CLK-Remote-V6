@@ -7,7 +7,7 @@
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
-        android:label="CLK Remote V6"
+        android:label="CLK Remote"
         android:usesCleartextTraffic="false"
         android:theme="@style/Theme.CLK">
         <activity
