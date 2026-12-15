@@ -73,6 +73,35 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app) {
         client.start()
     }
 
+
+    fun wakeTv() = viewModelScope.launch(Dispatchers.IO) {
+        feedback.value = try {
+            val mac = prefs.mac.replace(":", "").replace("-", "")
+            require(mac.matches(Regex("[0-9A-Fa-f]{12}"))) {
+                "Configure o MAC da TV primeiro"
+            }
+            val bytes = ByteArray(6) {
+                mac.substring(it * 2, it * 2 + 2).toInt(16).toByte()
+            }
+            val packet = ByteArray(102) {
+                if (it < 6) 0xFF.toByte() else bytes[(it - 6) % 6]
+            }
+            java.net.DatagramSocket().use { socket ->
+                socket.broadcast = true
+                val address = java.net.InetAddress.getByName("192.168.1.255")
+                repeat(5) {
+                    socket.send(java.net.DatagramPacket(packet, packet.size, address, 9))
+                    delay(500)
+                }
+            }
+            "Comando para ligar enviado!"
+        } catch (e: Exception) {
+            e.message ?: "Erro ao ligar TV"
+        }
+        delay(3000)
+        feedback.value = null
+    }
+
     fun reconnect() = client.start()
     override fun onCleared() { client.stop() }
 }
@@ -105,7 +134,7 @@ private fun RemoteScreen(vm: RemoteViewModel) {
             .verticalScroll(rememberScrollState()).padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text("CLK REMOTE V6", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Text("CLK REMOTE V7", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))
         Text(
             feedback ?: status,
@@ -117,6 +146,11 @@ private fun RemoteScreen(vm: RemoteViewModel) {
             TextButton(onClick = { vm.reconnect() }) { Text("Reconectar", color = Purple) }
         }
         Spacer(Modifier.height(8.dp))
+
+
+        RemoteKey("LIGAR TV", Modifier.fillMaxWidth(), Color(0xFF237A48)) {
+            vm.wakeTv()
+        }
 
         BUTTONS.chunked(3).forEach { row ->
             Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -150,6 +184,7 @@ private fun RemoteScreen(vm: RemoteViewModel) {
     )
 
     if (showSettings) {
+        var mac by remember { mutableStateOf(vm.prefs.mac) }
         var ip by remember { mutableStateOf(vm.prefs.ip) }
         var key by remember { mutableStateOf(vm.prefs.clientKey) }
         AlertDialog(
@@ -160,12 +195,13 @@ private fun RemoteScreen(vm: RemoteViewModel) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedTextField(ip, { ip = it }, label = { Text("IP da TV") }, singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                    OutlinedTextField(mac, { mac = it }, label = { Text("MAC da TV") }, singleLine = true)
                     OutlinedTextField(key, { key = it }, label = { Text("Chave de pareamento (opcional)") }, singleLine = true)
                     Text("Deixe a chave vazia para parear de novo. Para reaproveitar o pareamento do V5, cole o client_key do clk-tv.json.",
                         color = Color.Gray, fontSize = 12.sp)
                 }
             },
-            confirmButton = { TextButton(onClick = { vm.save(ip, key); showSettings = false }) { Text("Salvar", color = Purple) } },
+            confirmButton = { TextButton(onClick = { vm.prefs.mac = mac.trim(); vm.save(ip, key); showSettings = false }) { Text("Salvar", color = Purple) } },
             dismissButton = { TextButton(onClick = { showSettings = false }) { Text("Cancelar") } }
         )
     }
