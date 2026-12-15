@@ -1,6 +1,15 @@
 package br.clk.remote
 
 import android.app.Application
+import android.app.Activity
+import android.content.Intent
+import android.speech.RecognizerIntent
+import android.speech.tts.TextToSpeech
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import java.util.Locale
+import java.text.Normalizer
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -175,6 +184,7 @@ private fun RemoteScreen(vm: RemoteViewModel, showIntro: () -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     val status by vm.status.collectAsStateWithLifecycle()
     val feedback by vm.feedback.collectAsStateWithLifecycle()
+    var assistant by remember { mutableStateOf(false) }
     var settings by remember { mutableStateOf(false) }
     var confirmPower by remember { mutableStateOf(false) }
     var numbers by remember { mutableStateOf(false) }
@@ -190,7 +200,7 @@ private fun RemoteScreen(vm: RemoteViewModel, showIntro: () -> Unit) {
                 Spacer(Modifier.width(11.dp))
                 Column(Modifier.weight(1f)) {
                     Text("CLK Remote", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 24.sp)
-                    Text("CONTROLE INTELIGENTE  /  V8", color = Muted8, fontSize = 10.sp, letterSpacing = 1.sp)
+                    Text("CONTROLE INTELIGENTE  /  V9", color = Muted8, fontSize = 10.sp, letterSpacing = 1.sp)
                 }
                 OutlinedButton(onClick = { settings = true }, contentPadding = PaddingValues(horizontal = 13.dp)) { Text("⚙", fontSize = 22.sp) }
             }
@@ -206,6 +216,7 @@ private fun RemoteScreen(vm: RemoteViewModel, showIntro: () -> Unit) {
                 }
                 Text(feedback ?: "Controle local • Wi-Fi", color = Muted8, fontSize = 12.sp)
             }
+            KeyV8("🎙  CLK ASSISTANT", Modifier.fillMaxWidth(), Purple) { assistant = true }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 KeyV8("⏻  LIGAR", Modifier.weight(1f), Color(0xFF17553C)) { haptic.performHapticFeedback(HapticFeedbackType.LongPress); vm.wakeTv() }
                 KeyV8("⏻  DESLIGAR", Modifier.weight(1f), Color(0xFF702B42), connected) { confirmPower = true }
@@ -270,6 +281,7 @@ private fun RemoteScreen(vm: RemoteViewModel, showIntro: () -> Unit) {
             Text("CLK TECHNOLOGY  •  FEITO PRA SUA CASA", color = Muted8, fontSize = 10.sp, letterSpacing = 1.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp))
         }
     }
+    if(assistant) AssistantV9(vm) { assistant = false }
     if(confirmPower) AlertDialog(onDismissRequest = { confirmPower = false }, title = { Text("Desligar televisão?") }, text = { Text("Você poderá ligá-la novamente pelo Wi-Fi.") }, confirmButton = { TextButton(onClick = { confirmPower = false; send("power") }) { Text("Desligar") } }, dismissButton = { TextButton(onClick = { confirmPower = false }) { Text("Cancelar") } })
     if(settings) {
         var ip by remember { mutableStateOf(vm.prefs.ip) }
@@ -302,4 +314,98 @@ private fun KeyV8(label: String, modifier: Modifier = Modifier, color: Color = K
     Button(onClick = action, enabled = enabled, interactionSource = src, modifier = modifier.height(55.dp), shape = RoundedCornerShape(16.dp), contentPadding = PaddingValues(horizontal = 4.dp), colors = ButtonDefaults.buttonColors(containerColor = if(pressed) Purple else color, contentColor = Color.White, disabledContainerColor = Color(0xFF211C2C), disabledContentColor = Muted8.copy(alpha = 0.5f))) {
         Text(label, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
     }
+}
+
+
+private fun voiceKeyV9(raw: String): String? {
+    val t = Normalizer.normalize(raw.lowercase(Locale.ROOT), Normalizer.Form.NFD)
+        .replace(Regex("\\p{M}+"), "").replace(Regex("[^a-z0-9 ]"), " ")
+        .replace(Regex("\\s+"), " ").trim()
+        .replace(Regex("^(ei )?clk( assistant)? +"), "")
+        .replace(Regex("^por favor +| +por favor$"), "")
+    return when {
+        t.matches(Regex("(liga|ligue|ligar|acenda|acender)( a)? (tv|televisao)")) -> "wake"
+        t.matches(Regex("(desliga|desligue|desligar|apague|apagar)( a)? (tv|televisao)")) -> "power"
+        t.matches(Regex("(abre|abra|abrir|inicie|iniciar)( o| a)? netflix")) -> "netflix"
+        t.matches(Regex("(abre|abra|abrir|inicie|iniciar)( o)? (youtube|you tube)")) -> "youtube"
+        t.matches(Regex("(aumenta|aumente|aumentar|sobe|suba|subir)( o)? (volume|som)")) -> "volup"
+        t.matches(Regex("(diminui|diminua|diminuir|abaixa|abaixe|abaixar|reduza|reduzir)( o)? (volume|som)")) -> "voldown"
+        t in listOf("mudo", "silenciar", "silencie", "tirar o som", "ativar mudo") -> "mute"
+        t in listOf("proximo canal", "avancar canal", "canal seguinte") -> "chup"
+        t in listOf("canal anterior", "voltar canal") -> "chdown"
+        t in listOf("inicio", "home", "tela inicial", "abrir inicio") -> "home"
+        t in listOf("voltar", "volte") -> "back"
+        t in listOf("pause", "pausar", "pausa") -> "pause"
+        t in listOf("play", "reproduzir", "reproduza", "continuar") -> "play"
+        t in listOf("menu", "abrir menu", "abra o menu") -> "menu"
+        t in listOf("cima", "para cima") -> "up"
+        t in listOf("baixo", "para baixo") -> "down"
+        t in listOf("esquerda", "para esquerda") -> "left"
+        t in listOf("direita", "para direita") -> "right"
+        t in listOf("ok", "confirmar") -> "ok"
+        else -> null
+    }
+}
+
+@Composable
+private fun AssistantV9(vm: RemoteViewModel, close: () -> Unit) {
+    val context = LocalContext.current
+    val state by vm.state.collectAsStateWithLifecycle()
+    val feedback by vm.feedback.collectAsStateWithLifecycle()
+    var input by remember { mutableStateOf("") }
+    var answer by remember { mutableStateOf("Como posso ajudar?") }
+    var confirm by remember { mutableStateOf(false) }
+    var speechReady by remember { mutableStateOf(false) }
+    var engine by remember { mutableStateOf<TextToSpeech?>(null) }
+    DisposableEffect(context) {
+        val tts = TextToSpeech(context.applicationContext) { code -> speechReady = code == TextToSpeech.SUCCESS }
+        engine = tts
+        onDispose { tts.stop(); tts.shutdown() }
+    }
+    fun reply(message: String) {
+        answer = message
+        if (speechReady) {
+            val tts = engine
+            if (tts != null && tts.setLanguage(Locale("pt", "BR")) >= TextToSpeech.LANG_AVAILABLE) {
+                tts.speak(message, TextToSpeech.QUEUE_FLUSH, null, "clk-response")
+            }
+        }
+    }
+    fun execute(text: String) {
+        input = text
+        val key = voiceKeyV9(text)
+        when {
+            key == null -> reply("Não reconheci esse comando. Tente ligar a TV ou aumentar o volume.")
+            key == "wake" -> { vm.wakeTv(); reply("Enviando comando para ligar a televisão.") }
+            state != ConnState.CONNECTED -> reply("A televisão não está conectada.")
+            key == "power" -> confirm = true
+            else -> { vm.send(key); reply("Enviando comando para a televisão.") }
+        }
+    }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        if (result.resultCode == Activity.RESULT_OK && !spoken.isNullOrBlank()) execute(spoken)
+        else answer = "Nenhum comando recebido. Você também pode digitar."
+    }
+    AlertDialog(onDismissRequest = close, title = { Text("CLK Assistant", color = Color.White, fontWeight = FontWeight.Bold) }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(94.dp).background(Brush.radialGradient(listOf(Purple, Panel8)), CircleShape), contentAlignment = Alignment.Center) { Text("🎙", fontSize = 40.sp) }
+            Text(answer, textAlign = TextAlign.Center, color = Color.White)
+            Button(onClick = {
+                try {
+                    launcher.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
+                        putExtra(RecognizerIntent.EXTRA_PROMPT, "CLK Assistant: fale seu comando")
+                    })
+                } catch (e: Exception) { reply("Reconhecimento de voz indisponível. Digite seu comando.") }
+            }, modifier = Modifier.fillMaxWidth()) { Text("TOQUE PARA FALAR") }
+            OutlinedTextField(input, { input = it }, label = { Text("Digite um comando") }, modifier = Modifier.fillMaxWidth())
+            Button(onClick = { execute(input) }, enabled = input.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Enviar") }
+            if(feedback != null) Text(feedback ?: "", color = Muted8, fontSize = 12.sp)
+            Text("Experimente: Ligue a TV • Abra a Netflix • Aumente o volume", color = Muted8, fontSize = 12.sp, textAlign = TextAlign.Center)
+            Text("A voz usa o serviço de reconhecimento do Android, que pode precisar de internet.", color = Muted8, fontSize = 11.sp)
+        }
+    }, confirmButton = { TextButton(onClick = close) { Text("Fechar") } })
+    if(confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("Desligar a televisão?") }, confirmButton = { TextButton(onClick = { confirm = false; vm.send("power"); reply("Enviando comando para desligar.") }) { Text("Desligar") } }, dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancelar") } })
 }
